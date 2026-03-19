@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html>
+    <head>
+        <title>S3 Photo Viewer</title>
+
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+        <style>
+            body {
+                font-family: Arial, sans-serif;
+                margin: 30px;
+            }
+            h2 {
+                color: #333;
+            }
+            table {
+                border-collapse: collapse;
+                margin-top: 20px;
+                width: 60%;
+            }
+            th, td {
+                border: 1px solid #aaa;
+                padding: 10px 15px;
+                text-align: center;
+            }
+            th {
+                background-color: #f0f0f0;
+            }
+            button {
+                padding: 6px 12px;
+                background-color: #4CAF50;
+                border: none;
+                color: white;
+                border-radius: 5px;
+                cursor: pointer;
+            }
+            button:hover {
+                background-color: #45a049;
+            }
+            #imageViewer {
+                margin-top: 30px;
+                text-align: center;
+            }
+            #imageViewer img {
+                max-width: 1440px;
+                border: 1px solid #ccc;
+                border-radius: 8px;
+                box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+            }
+        </style>
+    </head>
+    <body>
+        <h2>S3 Photo Viewer</h2>
+
+        <h3>Log in</h3>
+        <div id="login">
+            <label for="email">Email: </label>
+            <input id="email" name="email" type="text" placeholder="Enter your email here"><br><br>
+            <label for="token">Token: </label>
+            <input id="token" name="token" type="text" placeholder="Enter your token here"><br><br>
+            <button id="login_button" onclick="login()" style="background-color: #2fff4f; color: #000000;">Log in</button>
+        </div>
+
+        <h3>Upload a photo</h3>
+        <p>Click on the "Choose File" button to upload a file:</p>
+        <div id="imageUploader">
+            <label for="file_upload">File: </label>
+            <input id="file_upload" name="file" type="file"><br><br>
+            <label for="description">Description: </label>
+            <input id="description" name="description" type="text" placeholder="Enter description here"><br><br>
+            <button id="upload_button" onclick="uploadObject()" style="background-color: #87ceeb; color: #000000;">Upload</button>
+        </div><br>
+
+        <button id="list_button" onclick="listObjects()" style="background-color: #9deb87; color: #000000;">List photos</button>
+
+        <!-- Table to display S3 objects -->
+        <table id="s3Table">
+            <thead>
+                <tr>
+                    <th>Thumbnail</th>
+                    <th>Key</th>
+                    <th>Description</th>
+                    <th>Email</th>
+                    <th>View image</th>
+                    <th>Delete image</th>
+                </tr>
+            </thead>
+            <tbody>
+                <!-- Rows will be added here by the scripts -->
+            </tbody>
+        </table>
+
+        <!-- Image viewer -->
+        <div id="imageViewer">
+            <img id="img_s3" style="display: none;" alt="Selected photo">
+        </div>
+
+        <!-- Scripts -->
+        <script>
+            const LAMBDA_GETOBJ = "https://vhewgvzhfari7ex3dqcnvdbcfm0ctzih.lambda-url.ap-southeast-1.on.aws";
+            const LAMBDA_LOGINORCH = "https://ujs752ozzmem54gkny3bwybuym0orsqr.lambda-url.ap-southeast-1.on.aws";
+            //const LAMBDA_GETLISTOFOBJ = "https://vnh4zftvvihl7mupu45pizrkhi0qlyzj.lambda-url.ap-southeast-1.on.aws";
+            const LAMBDA_GETPHOTOSTABLE = "https://v4w6ukmktdu62gimpumsm5bsbm0cgxyh.lambda-url.ap-southeast-1.on.aws";
+            const LAMBDA_UPLOADORCH = "https://jea4obiwn2mynglmaosguce5za0lxfcf.lambda-url.ap-southeast-1.on.aws";
+            const LAMBDA_DELETEORCH = "https://zrvgnwmpabxmcl653h2g2v3u4m0cweyi.lambda-url.ap-southeast-1.on.aws";
+
+            function login() {
+                const email = document.getElementById("email").value.trim();
+                const token = document.getElementById("token").value.trim();
+
+                const body = {
+                    "email": email,
+                    "token": token
+                };
+
+                const requestOptions = {
+                    method: "PUT",
+                    body: JSON.stringify(body)
+                }
+
+                fetch(LAMBDA_LOGINORCH, requestOptions)
+                    .then(response => response.json())
+                    .then(data => {
+                        if (data.token) {
+                            document.getElementById("token").value = data.token;
+                            alert("Received token: " + data.token);
+                        } else
+                            alert(data.message);
+                    })
+                    .catch(err => {
+                        console.error("Error logging in: ", err);
+                        alert("Unable to log in. Check the console for details.");
+                    });
+            }
+
+            function listObjects() {
+                const email = document.getElementById("email").value.trim();
+                const token = document.getElementById("token").value.trim();
+
+                const body = {
+                    "email": email,
+                    "token": token
+                };
+
+                const requestOptions = {
+                    method: "PUT",
+                    body: JSON.stringify(body)
+                }
+
+                fetch(LAMBDA_GETPHOTOSTABLE, requestOptions)
+                    .then(response => response.json())
+                    .then(items => {
+                        const tableBody = document.querySelector("#s3Table tbody");
+                        tableBody.innerHTML = "";  // Clear existing rows
+
+                        items.forEach(item => {
+                            // Thumbnail cell
+                            const thumbnailCell = document.createElement("td");
+                            const thumbnailImage = document.createElement("img");
+                            getThumbnail("resized-" + item.S3Key)
+                                .then(url => {
+                                    if (url) {
+                                        thumbnailImage.alt = "Thumbnail";
+                                        thumbnailImage.src = url;
+                                    } else
+                                        thumbnailImage.alt = "No thumbnail";
+                                });
+                            thumbnailCell.appendChild(thumbnailImage);
+
+                            // Key cell
+                            const keyCell = document.createElement("td");
+                            keyCell.textContent = item.S3Key;
+
+                            // Description cell
+                            const descriptionCell = document.createElement("td");
+                            descriptionCell.textContent = item.Description;
+
+                            // Email cell
+                            const emailCell = document.createElement("td");
+                            emailCell.textContent = item.Email;
+
+                            // View image cell
+                            const viewCell = document.createElement("td");
+                            const viewButton = document.createElement("button");
+                            viewButton.textContent = "View Image";
+                            viewButton.onclick = () => getObject(item.S3Key);
+                            viewCell.appendChild(viewButton);
+
+                            // Delete image cell
+                            const deleteCell = document.createElement("td");
+                            const deleteButton = document.createElement("button");
+                            deleteButton.style.backgroundColor = "#ff0000";  // Set the background color to red
+                            deleteButton.textContent = "Delete Image";
+                            deleteButton.onclick = () => deleteObject(item.S3Key);
+                            deleteCell.appendChild(deleteButton);
+
+                            // Create a new row & append cells to it
+                            const row = document.createElement("tr");
+                            row.appendChild(thumbnailCell);
+                            row.appendChild(keyCell);
+                            row.appendChild(descriptionCell);
+                            row.appendChild(emailCell);
+                            row.appendChild(viewCell);
+                            row.appendChild(deleteCell);
+
+                            tableBody.appendChild(row);  // Append row to the table body
+                        });
+
+                        // Clear the image viewer
+                        const image_s3 = document.getElementById("img_s3");
+                        image_s3.src = "";
+                        image_s3.style.display = "none";
+                    })
+                    .catch(err => {
+                        console.error("Error fetching the list of objects:", err);
+                        alert("Unable to fetch the list of objects. Check the console for details.");
+                    });
+            }
+
+            function getObject(key) {
+                const email = document.getElementById("email").value.trim();
+                const token = document.getElementById("token").value.trim();
+
+                const body = {
+                    "email": email,
+                    "token": token,
+                    "bucket": "bucket-cloud88",
+                    "key": key
+                };
+
+                const requestOptions = {
+                    method: "PUT",
+                    body: JSON.stringify(body)
+                };
+
+                fetch(LAMBDA_GETOBJ, requestOptions)
+                    .then(response => response.blob())
+                    .then(myBlob => {
+                        const image_s3 = document.getElementById("img_s3");
+                        image_s3.src = URL.createObjectURL(myBlob);
+                        image_s3.style.display = "block";  // Make sure the image becomes visible
+                    })
+                    .catch(err => {
+                        console.error("Error fetching the object:", err);
+                        alert("Unable to fetch the object. Check the console for details.");
+                    });
+            }
+
+            function deleteObject(key) {
+                const email = document.getElementById("email").value.trim();
+                const token = document.getElementById("token").value.trim();
+
+                const body = {
+                    "email": email,
+                    "token": token,
+                    "bucket": "bucket-cloud88",
+                    "key": key
+                };
+
+                const requestOptions = {
+                    method: "DELETE",
+                    body: JSON.stringify(body)
+                };
+
+                fetch(LAMBDA_DELETEORCH, requestOptions)
+                    .then(response => response.text())
+                    .then(message => {
+                        alert(message);
+                        listObjects();  // Refresh the list
+                    })
+                    .catch(err => {
+                        console.error("Error deleting the object:", err);
+                        alert("Unable to delete the object. Check the console for details.");
+                    });
+            }
+
+            function uploadObject() {
+                const email = document.getElementById("email").value.trim();
+                const token = document.getElementById("token").value.trim();
+                const file = document.getElementById("file_upload").files[0];
+                const description = document.getElementById("description").value.trim();
+
+                let reader = new FileReader();
+                reader.onload = function(event) {
+                    // The Uint8Array allows the reading & writing of individual bytes within the ArrayBuffer using array-like indexing.
+                    const uint8array = new Uint8Array(reader.result);
+
+                    const body = {
+                        "email": email,
+                        "token": token,
+                        "bucket": "bucket-cloud88",
+                        "content": uint8array.toBase64(),
+                        "description": description,
+                        "key": file.name
+                    };
+
+                    postObject(body);
+                };
+                reader.onerror = (e) => {
+                    console.log("Error: " + e.type);
+                };
+                reader.readAsArrayBuffer(file);
+            }
+
+            function postObject(body) {
+                const requestOptions = {
+                    method: "POST",
+                    body: JSON.stringify(body)
+                };
+
+                fetch(LAMBDA_UPLOADORCH, requestOptions)
+                    .then(response => response.text())
+                    .then(message => {
+                        alert(message);
+                        listObjects();  // Refresh the list
+                    })
+                    .catch(err => {
+                        console.error("Error uploading the object:", err);
+                        alert("Unable to upload the object. Check the console for details.");
+                    });
+            }
+
+            function getThumbnail(key) {
+                const email = document.getElementById("email").value.trim();
+                const token = document.getElementById("token").value.trim();
+
+                const body = {
+                    "email": email,
+                    "token": token,
+                    "bucket": "resized-bucket-cloud88",
+                    "key": key
+                };
+
+                const requestOptions = {
+                    method: "PUT",
+                    body: JSON.stringify(body)
+                };
+
+                return fetch(LAMBDA_GETOBJ, requestOptions)
+                    .then(response => response.blob())
+                    .then(myBlob => {
+                        return URL.createObjectURL(myBlob);
+                    })
+                    .catch(err => {
+                        console.error("Error fetching the thumbnail:", err);
+                        //alert("Unable to fetch the thumbnail. Check the console for details.")
+                        return null;
+                    });
+            }
+        </script>
+    </body>
+</html>
